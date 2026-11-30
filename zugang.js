@@ -10,7 +10,7 @@
    Namen, Codes und Schlüssel stehen nie im Programmcode, nur im Team-Speicher bzw. auf dem Gerät. */
 window.Zugang = (function () {
   'use strict';
-  const VERSION = '1.0';
+  const VERSION = '1.1';
   const API = 'https://api.jsonbin.io/v3';
   const LS_GERAET = 'zugang_geraet';
   const LS_TEAM = 'zugang_team';
@@ -27,9 +27,13 @@ window.Zugang = (function () {
   const APP_NAMEN = { lager: 'Lager-App', bestell: 'Bestell-App', rezept: 'Rezept-App' };
   const APP_PFADE = { lager: 'Lagerapp-B-rni', bestell: 'Bestellapp-Boerni', rezept: 'Rezeptapp-Boerni' };
 
+  const APP_ICONS = { lager: '📦', bestell: '🧾', rezept: '📖' };
+  const APP_TEXTE = { lager: 'Lagerstand, Rezepte, Kalkulation, Planer', bestell: 'Bestellungen, Backzettel, Kunden & Preise', rezept: 'Rezepte abwiegen – Schritt für Schritt' };
+
   let app = '';
   let nurChef = false;
   let sitzung = null;
+  let frisch = false; // auf dieser Seite gerade mit Code angemeldet (nicht aus einer laufenden Sitzung übernommen)
 
   // ---------- Helfer ----------
   const lade = (k, f) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : f; } catch (e) { return f; } };
@@ -329,6 +333,15 @@ window.Zugang = (function () {
       .zg-knopf.zg-zweit{background:#fff;color:#C4622D;border:2px solid #C4622D}
       .zg-knopf:disabled{opacity:.5}
       .zg-hinweis{font-size:13px;color:#8C7C68;margin-top:10px;line-height:1.4}
+      .zg-apps{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+      .zg-appknopf{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;text-align:left;padding:14px 16px;min-height:84px;border-radius:18px;border:1px solid #EADFC9;background:#fff;color:#2E2118;font-family:inherit;cursor:pointer;box-shadow:0 2px 8px rgba(59,42,30,.06)}
+      .zg-appknopf:active{background:#F9E7D8}
+      .zg-appknopf:disabled{opacity:.6}
+      .zg-appknopf.zg-hier{border:2px solid #C4622D}
+      .zg-appicon{font-size:30px;line-height:1;width:54px;height:54px;border-radius:15px;background:#FAF3E7;display:flex;align-items:center;justify-content:center;flex:none}
+      .zg-appknopf b{display:block;font-size:19px}
+      .zg-appknopf small{display:block;font-size:13px;color:#8C7C68;margin-top:2px;line-height:1.3}
+      .zg-appknopf em{margin-left:auto;font-style:normal;font-size:12px;font-weight:700;color:#C4622D;border:1px solid #C4622D;border-radius:999px;padding:2px 8px;flex:none}
       .zg-wer{position:fixed;z-index:2147482000;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:6px;background:#3B2A1E;color:#FFF8EE;border-radius:999px;padding:6px 6px 6px 12px;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2)}
       .zg-wer button{background:#C4622D;color:#fff;border:0;border-radius:999px;padding:5px 10px;font:inherit;cursor:pointer}
       @media print{.zg-wer{display:none}}
@@ -638,6 +651,7 @@ window.Zugang = (function () {
         g = geraet();
       }
       await anmelden();
+      frisch = true;
       log(`Anmeldung (${APP_NAMEN[app]})`);
     }
     if (opts.chip) werAnzeigen();
@@ -646,9 +660,50 @@ window.Zugang = (function () {
     return sitzung;
   }
 
+  // ---------- App-Auswahl (nur Chef) ----------
+  // Der Chef hat eine App: nach dem Code fragt die Lager-App, wohin es gehen soll; in jeder App bringt ihn der
+  // Knopf „Apps“ wieder hierher. Gewechselt wird im selben Fenster – die Anmeldung (sessionStorage) bleibt bestehen,
+  // der Code muss nicht noch einmal eingegeben werden. Mitarbeiter sehen das nie.
+  const appUrl = (ziel) => (typeof window.ZUGANG_APP_URL === 'function' ? window.ZUGANG_APP_URL(ziel) : `/${APP_PFADE[ziel]}/`);
+  function appWahl(opts) {
+    opts = opts || {};
+    if (!istChef()) return Promise.resolve(app);
+    stileEinfuegen();
+    const alt = document.getElementById('zg-appwahl');
+    if (alt) alt.remove();
+    return new Promise((fertig) => {
+      const el = rahmen(`
+        <div class="zg-titel">Welche App?</div>
+        <p class="zg-text">${sitzung && sitzung.name ? `Hallo ${esc(sitzung.name)}, wohin` : 'Wohin'} möchtest du?</p>
+        <div class="zg-apps">
+          ${['lager', 'bestell', 'rezept'].map((a) => `<button type="button" class="zg-appknopf${a === app ? ' zg-hier' : ''}" data-app="${a}">
+            <span class="zg-appicon">${APP_ICONS[a]}</span>
+            <span><b>${esc(APP_NAMEN[a])}</b><small>${esc(APP_TEXTE[a])}</small></span>
+            ${a === app ? '<em>hier</em>' : ''}
+          </button>`).join('')}
+        </div>
+        ${opts.zurueck ? '<button type="button" class="zg-link" data-app="">‹ Zurück</button>' : ''}`);
+      el.id = 'zg-appwahl';
+      el.querySelector('.zg-app').textContent = 'Chef';
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-app]');
+        if (!b) return;
+        const ziel = b.dataset.app;
+        if (!ziel || ziel === app) { el.remove(); fertig(app); return; }
+        el.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        const s = b.querySelector('small');
+        if (s) s.textContent = 'wird geöffnet …';
+        senden();
+        location.href = appUrl(ziel);
+      });
+    });
+  }
+
   return {
     VERSION,
     start,
+    appWahl,
+    get frischAngemeldet() { return frisch; },
     get sitzung() { return sitzung; },
     istChef,
     kopf,

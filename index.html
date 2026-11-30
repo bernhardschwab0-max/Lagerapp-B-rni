@@ -2350,8 +2350,20 @@ function App() {
           </div>
 
             <div className="relative mt-5">
-              <div className="text-xl sm:text-2xl text-white" style={{ fontFamily: "'Fraunces', serif", fontWeight: 600 }}>
-                {gruss.text} <span style={{ display: "inline-block", animation: "wiggle 2.4s ease-in-out infinite" }}>{gruss.emoji}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-xl sm:text-2xl text-white" style={{ fontFamily: "'Fraunces', serif", fontWeight: 600 }}>
+                  {gruss.text} <span style={{ display: "inline-block", animation: "wiggle 2.4s ease-in-out infinite" }}>{gruss.emoji}</span>
+                </div>
+                {Zugang.istChef() && (
+                  <button
+                    onClick={() => Zugang.appWahl({ zurueck: true })}
+                    className="text-xs font-semibold px-3 py-2 rounded-xl whitespace-nowrap shrink-0"
+                    style={{ backgroundColor: "rgba(255,255,255,0.12)", color: "#fff", border: "1px solid rgba(255,255,255,0.2)" }}
+                    title="Andere App öffnen (Bestell-App, Rezept-App)"
+                  >
+                    ⇄ Apps
+                  </button>
+                )}
               </div>
               <div className="text-sm mt-1" style={{ color: "rgba(255,255,255,0.7)", fontStyle: "italic" }}>
                 {spruch}
@@ -6392,8 +6404,11 @@ function PreiseImportPanel({ materials, setMaterials, onClose }) {
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 document.getElementById('root').dataset.rendered = "1";
-// Erst anmelden: Chef sieht alles, Mitarbeiter nur den Lagerstand (Bestand eintragen)
-Zugang.start({ app: "lager" }).then(() => root.render(<App />));
+// Erst anmelden: Chef sieht alles, Mitarbeiter nur den Lagerstand (Bestand eintragen).
+// Der Chef wählt nach dem Code, welche App er öffnen will (Lager-, Bestell- oder Rezept-App) – die Lager-App ist seine Start-App.
+Zugang.start({ app: "lager" })
+  .then(() => (Zugang.istChef() && Zugang.frischAngemeldet ? Zugang.appWahl() : null))
+  .then(() => root.render(<App />));
 </script>
 <script>
   if ('serviceWorker' in navigator) {
