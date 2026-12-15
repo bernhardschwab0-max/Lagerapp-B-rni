@@ -1212,6 +1212,13 @@ function QrCode({ text, size = 220 }) {
 
 // ---------- Backzettel aus der Bestell-App übernehmen ----------
 const BESTELL_APP_URL = "https://bernhardschwab0-max.github.io/Bestellapp-Boerni/";
+// Jahresübersicht (Börni 15.12.2026: Einnahmen, Ausgaben, welcher Kunde wie viel und was gekauft hat).
+// Verkäufe, Kunden und Preise liegen in der Bestell-App – sie rechnet die Übersicht (gleich wie „Kunden & €“).
+// Gewechselt wird im selben Fenster, die Anmeldung bleibt; „Zurück zur Lager-App“ bringt ihn wieder her.
+function jahresUebersichtOeffnen() {
+  if (Zugang.appOeffnen) Zugang.appOeffnen("bestell", "#jahr");
+  else location.href = BESTELL_APP_URL + "#jahr";
+}
 
 // Liest "#backzettel=…" aus der Adresse (bleibt in sessionStorage, falls erst noch eingerichtet werden muss)
 function leseBackzettelAusLink() {
@@ -2274,6 +2281,16 @@ function App() {
                   </a>
                   <button
                     onClick={() => {
+                      setShowSettingsMenu(false);
+                      jahresUebersichtOeffnen();
+                    }}
+                    className="w-full text-left text-sm px-4 py-2.5 hover:bg-black/[0.03] transition-colors"
+                    style={{ color: COL.ink }}
+                  >
+                    📊 Jahresübersicht (Einnahmen & Kunden)
+                  </button>
+                  <button
+                    onClick={() => {
                       setShowBestellApp(true);
                       setShowSettingsMenu(false);
                     }}
@@ -2385,11 +2402,22 @@ function App() {
                     <span style={{ opacity: 0.75 }}>{s.label}</span>
                   </button>
                 ))}
+                {Zugang.istChef() && (
+                  <button
+                    onClick={jahresUebersichtOeffnen}
+                    className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-full transition-colors"
+                    style={{ backgroundColor: "rgba(232,182,76,0.25)", color: "#fff", border: "1px solid rgba(232,182,76,0.5)" }}
+                    title="Einnahmen, Ausgaben und Kunden des ganzen Jahres (aus der Bestell-App)"
+                  >
+                    <span>📊</span>
+                    <b>Jahresübersicht</b>
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
-          {showBestellApp && <BestellAppEinrichten onClose={() => setShowBestellApp(false)} />}
+          {showBestellApp &&<BestellAppEinrichten onClose={() => setShowBestellApp(false)} />}
 
           {showQR && (
             <div className="mt-4 p-4 rounded-lg" style={{ backgroundColor: COL.surface, border: `1px solid ${COL.line}` }}>

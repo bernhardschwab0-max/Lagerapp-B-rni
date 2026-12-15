@@ -10,7 +10,7 @@
    Namen, Codes und Schlüssel stehen nie im Programmcode, nur im Team-Speicher bzw. auf dem Gerät. */
 window.Zugang = (function () {
   'use strict';
-  const VERSION = '1.1';
+  const VERSION = '1.2';
   const API = 'https://api.jsonbin.io/v3';
   const LS_GERAET = 'zugang_geraet';
   const LS_TEAM = 'zugang_team';
@@ -698,11 +698,18 @@ window.Zugang = (function () {
       });
     });
   }
+  // Direkt in eine andere App wechseln, z. B. Lager-App → Jahresübersicht der Bestell-App (anker '#jahr').
+  // Wie bei appWahl im selben Fenster, die Anmeldung bleibt bestehen.
+  function appOeffnen(ziel, anker) {
+    senden();
+    location.href = appUrl(ziel) + (anker || '');
+  }
 
   return {
     VERSION,
     start,
     appWahl,
+    appOeffnen,
     get frischAngemeldet() { return frisch; },
     get sitzung() { return sitzung; },
     istChef,
