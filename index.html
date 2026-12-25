@@ -853,14 +853,305 @@ const BAECKER_SPRUECHE = [
   "Das Leben ist zu kurz für schlechtes Brot.",
 ];
 
+const Tuete = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <path d="M5 8h14l-1 13H6z" />
+        <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+      </>
+    }
+  />
+);
+
 const NAV_TABS = [
   { key: "rohstoffe", label: "Rohstoffe", icon: (p) => <Package {...p} /> },
+  { key: "verpackung", label: "Verpackung", mobil: "Verpack.", icon: (p) => <Tuete {...p} /> },
   { key: "rezepte", label: "Rezepte", icon: (p) => <ChefHat {...p} /> },
   { key: "kalkulation", label: "Kalkulation", mobil: "Kalkul.", icon: (p) => <Calculator {...p} /> },
   { key: "etikett", label: "Etikett", icon: (p) => <Tag {...p} /> },
   { key: "bestellung", label: "Bestellung", mobil: "Bestell.", icon: (p) => <ShoppingCart {...p} /> },
   { key: "planer", label: "Planer", icon: (p) => <CalendarIcon {...p} /> },
 ];
+
+// ---------- Verpackung & Verbrauchsmaterial (Börni 25.12.2026: Schleifen + Plastiktüten für die Cookies, Tüten fürs Kletzenbrot) ----------
+// Lager-Record `verbrauch`: [{ id, name, einheit, stock, mindestbestand, preis (€ je Einheit), packStueck, packPreis,
+//   fuer: [{ was: Produkt, menge: je Stück }] }]. Eigener Bestand, getrennt von den Rohstoffen
+// (kommt nicht in Rezepte, Etiketten oder die Kalkulation). "stock" heißt wie bei den Rohstoffen, damit zwei Geräte
+// beim Abgleich ihre Änderungen zusammenrechnen.
+const VERBRAUCH_EINHEITEN = ["Stk", "Rolle", "Packung", "m"];
+// Startliste – feste IDs, damit zwei Geräte sie nicht doppelt anlegen (Preise trägt Börni selbst ein)
+function verbrauchBeispiele() {
+  const neu = (id, name, was) => ({ id, name, einheit: "Stk", stock: 0, mindestbestand: 0, preis: 0, packStueck: "", packPreis: "", fuer: [{ was, menge: 1 }] });
+  return [
+    neu("vb-schleife", "Schleife", "Cookies"),
+    neu("vb-tuete-cookies", "Plastiktüte Cookies", "Cookies"),
+    neu("vb-tuete-kletzenbrot", "Plastiktüte Kletzenbrot", "Kletzenbrot"),
+  ];
+}
+const vbZahl = (v) => {
+  const n = parseFloat(String(v ?? "").replace(",", "."));
+  return isFinite(n) ? n : 0;
+};
+// Preis je Einheit: aus dem Packungspreis gerechnet, wenn beides eingetragen ist, sonst der eingetragene Preis
+const vbPreis = (v) => (vbZahl(v.packStueck) > 0 && vbZahl(v.packPreis) > 0 ? vbZahl(v.packPreis) / vbZahl(v.packStueck) : vbZahl(v.preis));
+const vbKnapp = (v) => vbZahl(v.mindestbestand) > 0 && vbZahl(v.stock) <= vbZahl(v.mindestbestand);
+const vbMenge = (v, n = v.stock) => `${fmtNum(vbZahl(n), 2)} ${v.einheit || "Stk"}`;
+const fmtCent = (n) => (n > 0 && n < 1 ? `${fmtNum(n * 100, 2)} Cent` : fmtEUR(n));
+
+function VerpackungTab({ verbrauch, setVerbrauch, recipes }) {
+  const [offen, setOffen] = useState(null); // Bestand ändern
+  const [art, setArt] = useState("dazu");
+  const [wert, setWert] = useState("");
+  const [meldung, setMeldung] = useState("");
+  const [form, setForm] = useState(null); // Bearbeiten / Neu
+  const liste = [...verbrauch].sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
+  const knapp = liste.filter(vbKnapp);
+
+  const bestandAendern = (v, menge, wie = art) => {
+    const z = vbZahl(menge);
+    if (!(z >= 0) || String(menge).trim() === "") { setMeldung("Bitte eine Zahl eingeben, z. B. 100"); return; }
+    const alt = vbZahl(v.stock);
+    const neu = Math.round((wie === "neu" ? z : wie === "dazu" ? alt + z : alt - z) * 1000) / 1000;
+    setVerbrauch((prev) => prev.map((x) => (x.id === v.id ? { ...x, stock: neu } : x)));
+    setOffen(null);
+    setWert("");
+    setMeldung(`${v.name}: jetzt ${vbMenge(v, neu)}`);
+  };
+
+  const leer = { id: "", name: "", einheit: "Stk", stock: "", mindestbestand: "", preis: "", packStueck: "", packPreis: "", fuer: [{ was: "", menge: 1 }] };
+  const oeffneForm = (v) => {
+    setOffen(null);
+    setMeldung("");
+    setForm(v ? { ...leer, ...v, fuer: (v.fuer || []).length ? v.fuer.map((f) => ({ ...f })) : [{ was: "", menge: 1 }] } : { ...leer });
+  };
+  const formSetzen = (feld, w) => setForm((f) => ({ ...f, [feld]: w }));
+  const fuerSetzen = (i, feld, w) => setForm((f) => ({ ...f, fuer: f.fuer.map((x, j) => (j === i ? { ...x, [feld]: w } : x)) }));
+  const formSpeichern = () => {
+    const name = form.name.trim();
+    if (!name) return;
+    const sauber = {
+      ...form,
+      name,
+      stock: vbZahl(form.stock),
+      mindestbestand: vbZahl(form.mindestbestand),
+      preis: vbZahl(form.preis),
+      packStueck: vbZahl(form.packStueck) > 0 ? vbZahl(form.packStueck) : "",
+      packPreis: vbZahl(form.packPreis) > 0 ? vbZahl(form.packPreis) : "",
+      fuer: form.fuer.map((f) => ({ was: String(f.was || "").trim(), menge: vbZahl(f.menge) || 1 })).filter((f) => f.was),
+    };
+    if (sauber.packStueck && sauber.packPreis) sauber.preis = Math.round((sauber.packPreis / sauber.packStueck) * 100000) / 100000;
+    if (form.id) setVerbrauch((prev) => prev.map((x) => (x.id === form.id ? { ...x, ...sauber } : x)));
+    else setVerbrauch((prev) => [...prev, { ...sauber, id: "vb-" + Math.random().toString(36).slice(2, 9) }]);
+    setMeldung(`${name} gespeichert`);
+    setForm(null);
+  };
+  const loeschen = (v) => {
+    if (!window.confirm(`„${v.name}“ wirklich löschen?`)) return;
+    setVerbrauch((prev) => prev.filter((x) => x.id !== v.id));
+    setForm(null);
+    setMeldung(`${v.name} gelöscht`);
+  };
+
+  // Verpackungskosten je Produkt (z. B. Cookies: Schleife + Tüte)
+  const jeProdukt = [];
+  liste.forEach((v) =>
+    (v.fuer || []).forEach((f) => {
+      const k = String(f.was || "").trim();
+      if (!k) return;
+      let p = jeProdukt.find((x) => x.key === k.toLowerCase());
+      if (!p) { p = { key: k.toLowerCase(), name: k, teile: [], summe: 0, ohnePreis: false }; jeProdukt.push(p); }
+      const preis = vbPreis(v);
+      p.teile.push(`${fmtNum(vbZahl(f.menge), 2)}× ${v.name}`);
+      p.summe += vbZahl(f.menge) * preis;
+      if (!(preis > 0)) p.ohnePreis = true;
+    })
+  );
+  jeProdukt.sort((a, b) => a.name.localeCompare(b.name, "de"));
+
+  const knopf = (aktiv) => ({ backgroundColor: aktiv ? COL.surface : "transparent", color: aktiv ? COL.accent : COL.inkMuted });
+  const formular = form && (
+    <Card style={{ borderColor: COL.accent }}>
+      <h3 className="text-lg mb-3" style={{ fontFamily: "'Fraunces', serif", fontWeight: 600 }}>{form.id ? `${form.name || "Verpackung"} bearbeiten` : "Neue Verpackung"}</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Field label="Name (z. B. Schleife rot, Tüte 20 × 30 cm)">
+          <input style={inputStyle} value={form.name} autoFocus={!form.id} onChange={(e) => formSetzen("name", e.target.value)} />
+        </Field>
+        <Field label="Einheit">
+          <select style={inputStyle} value={form.einheit} onChange={(e) => formSetzen("einheit", e.target.value)}>
+            {VERBRAUCH_EINHEITEN.map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </Field>
+        {!form.id && (
+          <Field label={`Bestand jetzt (${form.einheit})`}>
+            <input style={inputStyle} inputMode="decimal" value={form.stock} placeholder="0" onChange={(e) => formSetzen("stock", e.target.value)} />
+          </Field>
+        )}
+        <Field label={`Mindestbestand (${form.einheit}) – darunter kommt eine Warnung`}>
+          <input style={inputStyle} inputMode="decimal" value={form.mindestbestand} placeholder="z. B. 50" onChange={(e) => formSetzen("mindestbestand", e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 text-sm font-semibold">Einkauf</div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-1">
+        <Field label={`${form.einheit} je Packung`}>
+          <input style={inputStyle} inputMode="decimal" value={form.packStueck} placeholder="z. B. 100" onChange={(e) => formSetzen("packStueck", e.target.value)} />
+        </Field>
+        <Field label="Preis je Packung (€)">
+          <input style={inputStyle} inputMode="decimal" value={form.packPreis} placeholder="z. B. 8,50" onChange={(e) => formSetzen("packPreis", e.target.value)} />
+        </Field>
+        <Field label={`Preis je ${form.einheit} (€)`}>
+          {vbZahl(form.packStueck) > 0 && vbZahl(form.packPreis) > 0 ? (
+            <div style={{ ...inputStyle, backgroundColor: COL.bg }}>{fmtCent(vbZahl(form.packPreis) / vbZahl(form.packStueck))}</div>
+          ) : (
+            <input style={inputStyle} inputMode="decimal" value={form.preis === 0 ? "" : form.preis} placeholder="z. B. 0,08" onChange={(e) => formSetzen("preis", e.target.value)} />
+          )}
+        </Field>
+      </div>
+      <div className="mt-4 text-sm font-semibold">Wofür?</div>
+      <div className="flex flex-col gap-2 mt-1">
+        {form.fuer.map((f, i) => (
+          <div key={i} className="flex gap-2 items-center">
+            <input style={{ ...inputStyle, flex: 1, minWidth: 0 }} list="vb-produkte" value={f.was} placeholder="Produkt, z. B. Cookies" onChange={(e) => fuerSetzen(i, "was", e.target.value)} />
+            <input style={{ ...inputStyle, width: 64, textAlign: "right" }} inputMode="decimal" value={f.menge} onChange={(e) => fuerSetzen(i, "menge", e.target.value)} aria-label="Menge je Stück" />
+            <span className="text-xs" style={{ color: COL.inkMuted }}>je Stk</span>
+            <button onClick={() => setForm((x) => ({ ...x, fuer: x.fuer.filter((_, j) => j !== i) }))} style={{ color: COL.inkMuted }} aria-label="Entfernen"><X size={16} /></button>
+          </div>
+        ))}
+        <datalist id="vb-produkte">
+          {[...new Set([...(recipes || []).map((r) => r.name), "Cookies", "Kletzenbrot"])].map((n) => <option key={n} value={n} />)}
+        </datalist>
+        <button onClick={() => setForm((x) => ({ ...x, fuer: [...x.fuer, { was: "", menge: 1 }] }))} className="text-sm self-start underline" style={{ color: COL.accent }}>
+          + weiteres Produkt
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2 mt-4">
+        <button onClick={formSpeichern} disabled={!form.name.trim()} className="text-sm font-medium px-4 py-2 rounded-lg" style={{ backgroundColor: form.name.trim() ? COL.accent : COL.line, color: "#fff" }}>
+          Speichern
+        </button>
+        <button onClick={() => setForm(null)} className="text-sm font-medium px-4 py-2 rounded-lg" style={{ border: `1px solid ${COL.line}` }}>
+          Abbrechen
+        </button>
+        {form.id && (
+          <button onClick={() => loeschen(form)} className="text-sm font-medium px-4 py-2 rounded-lg ml-auto" style={{ color: COL.warn, border: `1px solid ${COL.line}` }}>
+            Löschen
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl" style={{ fontFamily: "'Fraunces', serif", fontWeight: 700 }}>Verpackung</h2>
+          <p className="text-sm" style={{ color: COL.inkMuted }}>Schleifen, Tüten &amp; Co. – eigener Bestand, getrennt von den Rohstoffen.</p>
+        </div>
+        {!form && (
+          <button onClick={() => oeffneForm(null)} className="flex items-center gap-1.5 text-sm font-medium px-3 py-2 rounded-lg flex-shrink-0" style={{ backgroundColor: COL.accent, color: "#fff" }}>
+            <Plus size={15} /> Neu
+          </button>
+        )}
+      </div>
+
+      {meldung && <div className="text-sm px-4 py-3 rounded-2xl" style={{ backgroundColor: COL.okSoft, color: COL.ok }}>✓ {meldung}</div>}
+      {knapp.length > 0 && (
+        <div className="text-sm px-4 py-3 rounded-2xl" style={{ backgroundColor: COL.warnSoft, color: COL.warn }}>
+          ⚠️ <b>Nachkaufen:</b> {knapp.map((v) => `${v.name} (noch ${vbMenge(v)})`).join(", ")}
+        </div>
+      )}
+      {formular}
+
+      {liste.length === 0 && !form && (
+        <Card><p className="text-sm py-6 text-center" style={{ color: COL.inkMuted }}>Noch keine Verpackung eingetragen.</p></Card>
+      )}
+      <div className="flex flex-col gap-2">
+        {liste.map((v) => {
+          const auf = offen === v.id;
+          const preis = vbPreis(v);
+          return (
+            <div key={v.id} className="rounded-2xl" style={{ backgroundColor: COL.surface, border: `1px solid ${auf ? COL.accent : vbKnapp(v) ? COL.warn : COL.line}` }}>
+              <button
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left"
+                onClick={() => { if (auf) setOffen(null); else { setOffen(v.id); setArt("dazu"); setWert(""); setMeldung(""); } }}
+              >
+                <span className="min-w-0">
+                  <span className="font-semibold block">{v.name}</span>
+                  <span className="text-xs block" style={{ color: COL.inkMuted }}>
+                    {(v.fuer || []).length ? `für ${v.fuer.map((f) => (vbZahl(f.menge) === 1 ? f.was : `${f.was} (${fmtNum(vbZahl(f.menge), 2)} je Stk)`)).join(", ")} · ` : ""}
+                    {preis > 0 ? `${fmtCent(preis)} je ${v.einheit || "Stk"}` : "Preis fehlt"}
+                  </span>
+                  {vbZahl(v.mindestbestand) > 0 && (
+                    <span className="text-xs block" style={{ color: vbKnapp(v) ? COL.warn : COL.inkMuted }}>
+                      {vbKnapp(v) ? "⚠️ knapp – " : ""}mindestens {vbMenge(v, v.mindestbestand)}
+                    </span>
+                  )}
+                </span>
+                <span className="text-lg font-bold shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace", color: vbZahl(v.stock) < 0 ? COL.warn : COL.ink }}>{vbMenge(v)}</span>
+              </button>
+              {auf && (
+                <div className="px-4 pb-4">
+                  <div className="flex gap-1 p-1 rounded-xl mb-2" style={{ backgroundColor: COL.bg }}>
+                    {[["dazu", "+ Gekauft"], ["weg", "− Verbraucht"], ["neu", "Gezählt"]].map(([k, l]) => (
+                      <button key={k} onClick={() => setArt(k)} className="flex-1 text-sm font-semibold py-2 rounded-lg" style={knopf(art === k)}>{l}</button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2 items-center">
+                    <input
+                      autoFocus
+                      style={{ ...inputStyle, flex: 1, minWidth: 0, fontSize: 20, fontWeight: 700, textAlign: "right" }}
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={wert}
+                      onChange={(e) => setWert(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") bestandAendern(v, wert); }}
+                    />
+                    <span className="font-semibold" style={{ color: COL.inkMuted }}>{v.einheit || "Stk"}</span>
+                    <button onClick={() => bestandAendern(v, wert)} className="font-semibold px-4 py-2.5 rounded-xl" style={{ backgroundColor: COL.accent, color: "#fff" }}>OK</button>
+                  </div>
+                  {art === "dazu" && vbZahl(v.packStueck) > 0 && (
+                    <button onClick={() => bestandAendern(v, v.packStueck, "dazu")} className="text-sm font-semibold mt-2 px-3 py-1.5 rounded-lg" style={{ border: `1px solid ${COL.line}`, color: COL.accent }}>
+                      + 1 Packung ({vbMenge(v, v.packStueck)})
+                    </button>
+                  )}
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-xs" style={{ color: COL.inkMuted }}>
+                      {art === "neu" ? "Gezählte Menge eintragen." : art === "dazu" ? "Wird zum Bestand dazugezählt." : "Wird vom Bestand abgezogen."} Bisher: {vbMenge(v)}.
+                    </span>
+                    <button onClick={() => oeffneForm(v)} className="flex items-center gap-1 text-xs font-medium shrink-0" style={{ color: COL.accent }}>
+                      <Pencil size={13} /> Bearbeiten
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {jeProdukt.length > 0 && (
+        <Card>
+          <h3 className="text-lg mb-2" style={{ fontFamily: "'Fraunces', serif", fontWeight: 600 }}>Verpackung je Stück</h3>
+          <div className="flex flex-col gap-2 text-sm">
+            {jeProdukt.map((p) => (
+              <div key={p.key} className="flex justify-between gap-3">
+                <span className="min-w-0">
+                  <b>{p.name}</b>
+                  <span className="block text-xs" style={{ color: COL.inkMuted }}>{p.teile.join(" + ")}{p.ohnePreis ? " · Preis fehlt noch" : ""}</span>
+                </span>
+                <span className="font-semibold shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{fmtEUR(Math.round(p.summe * 100) / 100)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs mt-3" style={{ color: COL.inkMuted }}>
+            Diesen Betrag kannst du in der Bestell-App bei der Sorte als „Verpackung“ eintragen (Einstellungen → Sorten), dann rechnet die Preiskalkulation ihn mit.
+          </p>
+        </Card>
+      )}
+    </div>
+  );
+}
 
 // ---------- Monatsplaner (Börni 17.11.2026) ----------
 // Erinnerungen pro Monat, die ab dem "ab"-Tag des Vormonats oben in der App erscheinen (z.B. Mitte Oktober für November).
@@ -1645,6 +1936,7 @@ const lagerNormalisieren = (rec) => ({
   columnMap: rec?.columnMap || {},
   orderHistory: rec?.orderHistory || [],
   planer: rec?.planer || [],
+  verbrauch: rec?.verbrauch || [],
 });
 
 // ---------- Protokoll: was wurde im Lager geändert? (kurze Sätze für den Team-Speicher) ----------
@@ -1679,6 +1971,19 @@ function lagerAenderungen(alt, neu) {
   (neu.orderHistory || []).forEach((o) => { if (!aH.has(schluessel(o))) z.push(`Abgebucht: ${o.label || "Bestellung"}`); });
   const nH = new Set((neu.orderHistory || []).map((o) => o.id));
   (alt.orderHistory || []).forEach((o) => { if (!nH.has(o.id)) z.push(`Abbuchung zurückgenommen: ${o.label || "Bestellung"}`); });
+  const aV = nachId(alt.verbrauch), nV = nachId(neu.verbrauch);
+  // Die Startliste (Schleife + Tüten) wird beim ersten Öffnen still angelegt
+  if (aV.size || ![...nV.keys()].every((id) => verbrauchBeispiele().some((b) => b.id === id))) {
+    nV.forEach((v, id) => {
+      const a = aV.get(id);
+      if (!a) { z.push(`Verpackung angelegt: ${v.name}`); return; }
+      if (vbZahl(a.stock) !== vbZahl(v.stock)) z.push(`Verpackung ${v.name}: ${vbMenge(a)} → ${vbMenge(v)}`);
+      const { stock: s1, ...ra } = a;
+      const { stock: s2, ...rv } = v;
+      if (JSON.stringify(ra) !== JSON.stringify(rv)) z.push(`Verpackung geändert: ${v.name}`);
+    });
+    aV.forEach((v, id) => { if (!nV.has(id)) z.push(`Verpackung gelöscht: ${v.name}`); });
+  }
   return z;
 }
 // Gleiche Sätze innerhalb von 3 Minuten nur einmal (z. B. beim Tippen in einem Feld)
@@ -1844,6 +2149,7 @@ function App() {
   const [columnMap, setColumnMap] = useState({});
   const [orderHistory, setOrderHistory] = useState([]);
   const [planer, setPlaner] = useState([]);
+  const [verbrauch, setVerbrauch] = useState([]);
   const [backups, setBackups] = useState([]);
   const [showBackups, setShowBackups] = useState(false);
   const [showQR, setShowQR] = useState(false);
@@ -1946,8 +2252,11 @@ function App() {
           // Monatsplaner: beim allerersten Mal mit Börnis Beispielen starten (danach nie wieder automatisch)
           const plan = Array.isArray(data.planer) ? data.planer : mats.length > 0 ? planerBeispiele(mats) : [];
           setPlaner(plan);
+          // Verpackung: beim allerersten Mal mit Schleife + Tüten starten (danach nie wieder automatisch)
+          const vb = Array.isArray(data.verbrauch) ? data.verbrauch : mats.length > 0 ? verbrauchBeispiele() : [];
+          setVerbrauch(vb);
           // Nur speichern, wenn beim Laden wirklich etwas angepasst wurde (Import, Reparatur) – spart Zugriffe
-          const geladen = lagerNormalisieren({ ...data, materials: data.materials ? mats : undefined, recipes: data.recipes ? recs : undefined, planer: plan });
+          const geladen = lagerNormalisieren({ ...data, materials: data.materials ? mats : undefined, recipes: data.recipes ? recs : undefined, planer: plan, verbrauch: vb });
           skipSaveRef.current = gleichJson(geladen, basisRef.current);
           setBackups(existingBackups);
 
@@ -1983,7 +2292,7 @@ function App() {
 
   const latestRef = React.useRef({});
   useEffect(() => {
-    latestRef.current = { materials, recipes, columnMap, orderHistory, planer, backups, config };
+    latestRef.current = { materials, recipes, columnMap, orderHistory, planer, verbrauch, backups, config };
   });
 
   const uebernehmen = (d) => {
@@ -1993,10 +2302,11 @@ function App() {
     setColumnMap(d.columnMap);
     setOrderHistory(d.orderHistory);
     setPlaner(d.planer || []);
+    setVerbrauch(d.verbrauch || []);
   };
   const aktuellerStand = () => {
     const l = latestRef.current;
-    return { materials: l.materials, recipes: l.recipes, columnMap: l.columnMap || {}, orderHistory: l.orderHistory || [], planer: l.planer || [] };
+    return { materials: l.materials, recipes: l.recipes, columnMap: l.columnMap || {}, orderHistory: l.orderHistory || [], planer: l.planer || [], verbrauch: l.verbrauch || [] };
   };
 
   // Speichern mit Abgleich: vor JEDEM Speichern nachsehen, ob ein anderes Gerät inzwischen gespeichert hat –
@@ -2034,7 +2344,7 @@ function App() {
     dirtyRef.current = true;
     setSyncState("saving");
     const t = setTimeout(() => {
-      const mein = { materials, recipes, columnMap, orderHistory, planer };
+      const mein = { materials, recipes, columnMap, orderHistory, planer, verbrauch };
       saveChainRef.current = saveChainRef.current
         .then(() => speichern(mein))
         .then(() => {
@@ -2047,7 +2357,7 @@ function App() {
         });
     }, 800);
     return () => clearTimeout(t);
-  }, [materials, recipes, columnMap, orderHistory, planer]);
+  }, [materials, recipes, columnMap, orderHistory, planer, verbrauch]);
 
   // Neuesten Stand holen (beim Zurückkehren in die App oder per Knopf) – nur wenn hier nichts ungespeichert ist
   const vomSpeicherHolen = async (zwingend = false) => {
@@ -2181,6 +2491,7 @@ function App() {
   }
 
   const lowStock = materials.filter((m) => m.mindestbestand > 0 && m.stock <= m.mindestbestand);
+  const vbKnappListe = verbrauch.filter(vbKnapp);
 
   return (
     <div
@@ -2312,7 +2623,7 @@ function App() {
                   <button
                     onClick={() => {
                       // Komplette Sicherung als Datei (Rohstoffe, Rezepte, Verlauf) – bleibt auf diesem Gerät
-                      const inhalt = JSON.stringify({ art: "lager-sicherung", exportiert: new Date().toISOString(), materials, recipes, columnMap, orderHistory, planer }, null, 1);
+                      const inhalt = JSON.stringify({ art: "lager-sicherung", exportiert: new Date().toISOString(), materials, recipes, columnMap, orderHistory, planer, verbrauch }, null, 1);
                       const url = URL.createObjectURL(new Blob([inhalt], { type: "application/json" }));
                       const a = document.createElement("a");
                       a.href = url;
@@ -2389,7 +2700,7 @@ function App() {
                 {[
                   { label: "Rezepte", value: recipes.length, emoji: "📖", go: "rezepte" },
                   { label: "Rohstoffe", value: materials.length, emoji: "🌾", go: "rohstoffe" },
-                  lowStock.length ? { label: "knapp", value: lowStock.length, emoji: "⚠️", go: "rohstoffe" } : { label: "alles da", value: "", emoji: "✅", go: "rohstoffe" },
+                  lowStock.length || vbKnappListe.length ? { label: "knapp", value: lowStock.length + vbKnappListe.length, emoji: "⚠️", go: lowStock.length ? "rohstoffe" : "verpackung" } : { label: "alles da", value: "", emoji: "✅", go: "rohstoffe" },
                 ].map((s) => (
                   <button
                     key={s.label}
@@ -2461,6 +2772,7 @@ function App() {
               if (record.recipes) setRecipes(record.recipes);
               if (record.columnMap) setColumnMap(record.columnMap);
               if (record.planer) setPlaner(record.planer);
+              if (record.verbrauch) setVerbrauch(record.verbrauch);
               setShowVersionRecovery(false);
             }}
           />
@@ -2746,6 +3058,7 @@ function App() {
           />
         )}
         {tab === "planer" && <PlanerTab planer={planer} setPlaner={setPlaner} materials={materials} />}
+        {tab === "verpackung" && <VerpackungTab verbrauch={verbrauch} setVerbrauch={setVerbrauch} recipes={recipes} />}
         {tab === "rohstoffe" && <RohstoffeTab materials={materials} setMaterials={setMaterials} recipes={recipes} setRecipes={setRecipes} />}
         {tab === "rezepte" && (
           <RezepteTab materials={materials} recipes={recipes} setRecipes={setRecipes} onRezepteEinfuegen={rezepteEinfuegen} />
