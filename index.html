@@ -942,8 +942,11 @@ function VerpackungTab({ verbrauch, setVerbrauch, recipes }) {
       fuer: form.fuer.map((f) => ({ was: String(f.was || "").trim(), menge: vbZahl(f.menge) || 1 })).filter((f) => f.was),
     };
     if (sauber.packStueck && sauber.packPreis) sauber.preis = Math.round((sauber.packPreis / sauber.packStueck) * 100000) / 100000;
-    if (form.id) setVerbrauch((prev) => prev.map((x) => (x.id === form.id ? { ...x, ...sauber } : x)));
-    else setVerbrauch((prev) => [...prev, { ...sauber, id: "vb-" + Math.random().toString(36).slice(2, 9) }]);
+    // Bestand und automatische Abzüge (gebucht, von der Bestell-App) nie aus dem Formular zurückschreiben –
+    // die können sich inzwischen geändert haben (sonst würde doppelt abgezogen)
+    const { stock, gebucht, ...felder } = sauber;
+    if (form.id) setVerbrauch((prev) => prev.map((x) => (x.id === form.id ? { ...x, ...felder } : x)));
+    else setVerbrauch((prev) => [...prev, { ...felder, stock, id: "vb-" + Math.random().toString(36).slice(2, 9) }]);
     setMeldung(`${name} gespeichert`);
     setForm(null);
   };
@@ -1008,13 +1011,13 @@ function VerpackungTab({ verbrauch, setVerbrauch, recipes }) {
           )}
         </Field>
       </div>
-      <div className="mt-4 text-sm font-semibold">Wofür?</div>
+      <div className="mt-4 text-sm font-semibold">Wofür? <span className="font-normal" style={{ color: COL.inkMuted }}>(Name wie in der Bestell-App – „Cookies“ passt zu allen Cookies-Sorten)</span></div>
       <div className="flex flex-col gap-2 mt-1">
         {form.fuer.map((f, i) => (
           <div key={i} className="flex gap-2 items-center">
             <input style={{ ...inputStyle, flex: 1, minWidth: 0 }} list="vb-produkte" value={f.was} placeholder="Produkt, z. B. Cookies" onChange={(e) => fuerSetzen(i, "was", e.target.value)} />
-            <input style={{ ...inputStyle, width: 64, textAlign: "right" }} inputMode="decimal" value={f.menge} onChange={(e) => fuerSetzen(i, "menge", e.target.value)} aria-label="Menge je Stück" />
-            <span className="text-xs" style={{ color: COL.inkMuted }}>je Stk</span>
+            <input style={{ ...inputStyle, width: 64, textAlign: "right" }} inputMode="decimal" value={f.menge} onChange={(e) => fuerSetzen(i, "menge", e.target.value)} aria-label="Menge je Stück bzw. Packung" />
+            <span className="text-xs" style={{ color: COL.inkMuted }}>je Stück/<br />Packung</span>
             <button onClick={() => setForm((x) => ({ ...x, fuer: x.fuer.filter((_, j) => j !== i) }))} style={{ color: COL.inkMuted }} aria-label="Entfernen"><X size={16} /></button>
           </div>
         ))}
@@ -1046,7 +1049,7 @@ function VerpackungTab({ verbrauch, setVerbrauch, recipes }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl" style={{ fontFamily: "'Fraunces', serif", fontWeight: 700 }}>Verpackung</h2>
-          <p className="text-sm" style={{ color: COL.inkMuted }}>Schleifen, Tüten &amp; Co. – eigener Bestand, getrennt von den Rohstoffen.</p>
+          <p className="text-sm" style={{ color: COL.inkMuted }}>Schleifen, Tüten &amp; Co. – eigener Bestand, getrennt von den Rohstoffen. Die Bestell-App zieht am Backtag automatisch ab, was die Bestellungen und der freie Verkauf brauchen.</p>
         </div>
         {!form && (
           <button onClick={() => oeffneForm(null)} className="flex items-center gap-1.5 text-sm font-medium px-3 py-2 rounded-lg flex-shrink-0" style={{ backgroundColor: COL.accent, color: "#fff" }}>
@@ -1087,6 +1090,15 @@ function VerpackungTab({ verbrauch, setVerbrauch, recipes }) {
                       {vbKnapp(v) ? "⚠️ knapp – " : ""}mindestens {vbMenge(v, v.mindestbestand)}
                     </span>
                   )}
+                  {(() => {
+                    // zuletzt von der Bestell-App abgezogen (gebucht[backtagId] = { n, d })
+                    const letzte = Object.values(v.gebucht || {}).filter((g) => g && g.d).sort((a, b) => b.d.localeCompare(a.d))[0];
+                    return letzte ? (
+                      <span className="text-xs block" style={{ color: COL.inkMuted }}>
+                        automatisch abgezogen: −{vbMenge(v, letzte.n)} für den Backtag {letzte.d.split("-").reverse().join(".")}
+                      </span>
+                    ) : null;
+                  })()}
                 </span>
                 <span className="text-lg font-bold shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace", color: vbZahl(v.stock) < 0 ? COL.warn : COL.ink }}>{vbMenge(v)}</span>
               </button>
